@@ -333,32 +333,540 @@ _ = plt.title("2019년/2020년 지하철 및 버스 일일 이용객 수의 비�
 이에 더해 버스와 지하철 데이터에 대해서도 비교해보자.
 
 다음 데이터는 해석의 편의를 위해 2020년/2019년으로 2020년 데이터에 2019년을 나누어 처리했다.
+
 <pre>
 <code>
-
+ratio_bus = bus_array_2020.astype(np.float64).ravel()/bus_array_2019.astype(np.float64).ravel()
+ratio_met = met_array_2020.astype(np.float64).ravel()/met_array_2019.astype(np.float64).ravel()
+x_max = len(ratio_bus)-1
+fig = plt.figure(figsize=(10,8))
+plt.plot(ratio_bus, label="버스")
+plt.plot(ratio_met, label="지하철")
+plt.hlines(1, xmin=0, xmax=x_max, color="grey")
+plt.vlines(idx_1_20, ymin=0, ymax = 2.8, color="red")
+plt.grid()
+plt.legend()
+plt.xlim(xmin=0, xmax=x_max)
+plt.ylim(ymin=0, ymax = 2.8)
+plt.xticks(range(idx_1_20-20, 151, 20), range(-20,151-20, 20))
+plt.xlabel("발생일 기준 날짜")
+plt.ylabel("2019년 대비 2020년 비율")
+_ = plt.title("2019년 대비 2020년 지하철 및 버스 일일 이용객 수의 비율")
 </code>
 </pre>
 
 <pre>
 <code>
+/opt/miniconda3/envs/BigData/lib/python3.6/site-packages/ipykernel_launcher.py:1: RuntimeWarning: divide by zero encountered in true_divide
+  """Entry point for launching an IPython kernel.
+/opt/miniconda3/envs/BigData/lib/python3.6/site-packages/ipykernel_launcher.py:1: RuntimeWarning: invalid value encountered in true_divide
+  """Entry point for launching an IPython kernel.
+/opt/miniconda3/envs/BigData/lib/python3.6/site-packages/ipykernel_launcher.py:2: RuntimeWarning: divide by zero encountered in true_divide
+  
+/opt/miniconda3/envs/BigData/lib/python3.6/site-packages/ipykernel_launcher.py:2: RuntimeWarning: invalid value encountered in true_divide
+  
+</code>
+</pre>
 
+![](https://user-images.githubusercontent.com/38639197/105437309-2e882b80-5ca4-11eb-9707-918e50ba50b6.png)
+
+0일에서 20일 사이에 존재하는 스파이크는 두 년도에 구정의 기간 차이로 생기는 것으로 다른 경우와 달리 구정은 윤년으로 계산하기 때문에 발생한 문제이다.
+
+또한 버스와 지하철 두 경우가 서로 다른 경향을 가지고 있지 않음을 확인하였다.
+
+다음으로는 각 지역별로 어떻게 변화했는지 보여주는 boxplot이다.
+
+각 주에 지역별 증감률을 계산한 다음 각 주별로 boxplot을 그린 후, 시간에 따라 배열하여 그렸다.
+
+<pre>
+<code>
+region_list = []
+data_region_2019 = []
+data_region_2020 = []
+for idx, (code, name) in enumerate(code2area.items()):
+    region_data = data_with_trans_type_and_region.loc[data_with_trans_type_and_region["시도 코드"]==code, ["운행 일자", "이용 인원"]].groupby("운행 일자").sum().sort_index()
+    arr_2019 = region_data.iloc[:151, :].as_matrix()[:, 0]
+    arr_2020 = region_data.iloc[151:, :].as_matrix()[:, 0]
+    tmp = to_week_array(arr_2019, offset=offset_2019)
+    data_region_2019.append(tmp)
+    tmp = to_week_array(arr_2020, offset=offset_2020)
+    data_region_2020.append(tmp)
+    region_list.append(name)
 </code>
 </pre>
 
 <pre>
 <code>
+data_region_by_week_2019 = np.zeros((len(region_list), 22))
+data_region_by_week_2020 = np.zeros((len(region_list), 22))
 
+for idx in range(len(region_list)):
+    arr_2019, arr_2020 = mask_and_sum(data_region_2019[idx], data_region_2020[idx])
+    
+    data_region_by_week_2019[idx, :] = arr_2019
+    data_region_by_week_2020[idx, :] = arr_2020
 </code>
 </pre>
 
 <pre>
 <code>
+fig, ax = plt.subplots(figsize=(10, 8))
+ax.grid()
 
+plot_region_by_week = data_region_by_week_2020/data_region_by_week_2019
+sns.boxplot(data=plot_region_by_week, ax = ax)
+ax.set_xlabel("주")
+ax.set_ylabel("2020년/2019년")
+ax.set_title("주에 따른 2019년도 대비 2020년도 버스 및 지하철 이용객수 비율을 그린 boxplot")
+_ = ax.set_xticks(range(0, 22, 5))
+</code>
+</pre>
+
+![](https://user-images.githubusercontent.com/38639197/105437483-832ba680-5ca4-11eb-89d1-29baf7571fcd.png)
+
+위의 box plot을 통해 대부분의 지역에서 비슷한 추이로 사용량이 감소했다가 증가함을 알 수 있다.
+
+다음으로 지역에 따른 회복추세를 예측한 그래프이다.
+
+
+<pre>
+<code>
+xmin = 0
+xmax = 21
+
+a_list = []
+b_list = []
+base_list = []
+R2_list = []
+
+residual = np.zeros((len(code2area), 22-9))
+
+fig, axes = plt.subplots(4, 5, figsize=(24,30), sharey='all')
+for idx, (code, name) in enumerate(code2area.items()):
+    base_line = sum(data_region_by_week_2020[idx, 1:3])/sum(data_region_by_week_2019[idx, 1:3])
+
+    
+    lr = LinearRegression()
+    X = np.arange(9, 22)
+    Y = plot_region_by_week[idx, 9:]
+    
+    X = np.expand_dims(X, axis=1)
+    lr.fit(X, Y)
+    x = np.expand_dims(np.linspace(0, 22, 10), axis=1)
+    y = lr.predict(x)
+    
+    Y_hat = lr.predict(X)
+    r2 = r2_score(Y_hat, Y)
+    residual[idx] = Y_hat-Y
+    
+    a_list.append((name, lr.coef_[0]))
+    b_list.append((name, lr.intercept_))
+    base_list.append((name, base_line))
+    R2_list.append((name, r2))
+    
+    ax = axes[idx//5, idx%5]
+    ax.plot(plot_region_by_week[idx, :])
+    ax.plot(x, y)
+    ax.set_title(f"{name}\n(a={lr.coef_[0]:.5f}, R2={r2:.5f})\n")
+    ax.axhline(1, xmin=xmin, xmax = xmax, color="grey")
+    ax.axhline(base_line, xmin=xmin, xmax = xmax, color="green")
+    ax.grid()
+    ax.set_xlim(xmin=xmin, xmax=xmax)
+    ax.set_xlabel("주")
+    if idx%5==0:
+        ax.set_ylabel("2020년/2019년")
+for idx in range(len(code2area), 20):
+    axes[idx//5, idx%5].axis('off')
+plt.tight_layout()
+_ = fig.suptitle("지역별 주에 따른 2019년도 대비 2020년도 버스 및 지하철 이용객수 비율",y=1.03, fontsize=32)
+</code>
+</pre>
+
+![](https://user-images.githubusercontent.com/38639197/105437607-b79f6280-5ca4-11eb-9cf3-512735edf5b5.png)
+![](https://user-images.githubusercontent.com/38639197/105437604-b66e3580-5ca4-11eb-99da-05b963bbca12.png)
+
+위의 그래프를 통해 일부 지역을 제외하고 회복이 높은 선형성을 가지고 있음을 볼 수 있다.
+
+기울기와 baseline(2020년 2주차 3주차의 평균)을 계산하여 회복되는데 필요한 기간을 계산하면 다음과 같다.
+
+<pre>
+<code>
+recover_time_list = []
+for (name, a), (_, b), (_, base), (_, r2) in zip(a_list, b_list, base_list,R2_list):
+    recover_time = (base-b)/a
+    recover_time_list.append((name, recover_time, r2))
+for x in sorted(recover_time_list, key=lambda x: x[1]):
+    print(f"{x[0]}: {x[1]:.0f}주(발생일 기준 {x[1]-3:.0f}주뒤) by R2={x[2]:.5f}")
+</code>
+</pre>
+
+부산: 30주(발생일 기준 27주뒤) by R2=0.94714
+
+대구: 30주(발생일 기준 27주뒤) by R2=0.99286
+
+울산: 30주(발생일 기준 27주뒤) by R2=0.94523
+
+대전: 33주(발생일 기준 30주뒤) by R2=0.95125
+
+충남: 33주(발생일 기준 30주뒤) by R2=0.98386
+
+경북: 35주(발생일 기준 32주뒤) by R2=0.98824
+
+경남: 35주(발생일 기준 32주뒤) by R2=0.91028
+
+세종: 36주(발생일 기준 33주뒤) by R2=0.91801
+
+서울: 38주(발생일 기준 35주뒤) by R2=0.87522
+
+광주: 38주(발생일 기준 35주뒤) by R2=0.84386
+
+경기: 39주(발생일 기준 36주뒤) by R2=0.90777
+
+전남: 39주(발생일 기준 36주뒤) by R2=0.75038
+
+전북: 43주(발생일 기준 40주뒤) by R2=0.78984
+
+강원: 43주(발생일 기준 40주뒤) by R2=0.89289
+
+충북: 44주(발생일 기준 41주뒤) by R2=0.92991
+
+제주: 44주(발생일 기준 41주뒤) by R2=0.69511
+
+인천: 56주(발생일 기준 53주뒤) by R2=0.78561
+
+
+중간에 큰 변수만 발생하지 않는다면, 짧게는 27주(8월 중순) 길게는 1년이 지나야 완전히 회복되는 것을 알 수 있다.
+
+하지만, 2020년 8월말 현재의 상황처럼 새롭게 대규모 감염이 발생한다면 이 기간은 더욱 길어질 수 있다.
+
+선형회귀의 오차를 분석하는 boxplot을 아래에 그렸다.
+
+<pre>
+<code>
+fig, ax = plt.subplots(figsize=(10, 8))
+ax.grid()
+sns.boxplot(data=residual, ax = ax)
+ax.set_xlabel("주")
+ax.set_ylabel("절대오차(예측-실측)")
+_=ax.set_title("주에 따른 절대오차를 그린 boxplot")
+</code>
+</pre>
+
+![](https://user-images.githubusercontent.com/38639197/105437751-ffbe8500-5ca4-11eb-987f-e0a68a6f1189.png)
+
+맨 마지막 12번째 주(실제론 22주차)에서 실측이 예측에 비해 증가했음을 볼 수 있는데 이는 그동안 미루어졌던 오프라인 개학이 이루어지며 생긴 오차라 짐작된다.
+
+이를 통해 만약 학생들이 움직이게 된다면 회복속도는 더욱 빨라질 것이라 예상할 수 있다.
+
+### 학생의 교통이용 패턴 분석 및 특성 파악
+
+따라서 우리는 학생들의 움직임이 일반 시민들과 시간상으로 어떻게 겹치는지 확인하고자 한다. 이를 위해서 정류장별 이용량 데이터를 통해서 시간에 따른 등하교 시 학생들의 시간에 따른 이동을 확인하였다.
+
+현재 데이터를 확인하고자 하는 것은 등하교 시간의 움직임인데, 이를 위해선 일종의 필터링이 필요하다.
+
+주어진 기간이 방학 기간이고, 모든 학생이 방학이 같지 않다는 점, 그리고 시험 기간 등 다른 요소가 있을 수 있다는 이유로 인해 공휴일을 통해 이를 판단하기는 어렵다.
+
+이를 위해 먼저 시간에 따른 사용량을 정규화시킨 후, umap을 통해 2차원에 임베딩 하고, 이후 dbscan을 통해 클러스터링하여 학생들의 실제 등 하교 일을 찾아보고자 하였다.
+
+
+
+<pre>
+<code>
+code2user = {
+    1: "일반인",
+    2: "어린이",
+    3: "청소년",
+    4: "경로",
+}
+
+data_for_umap = np.zeros((151, 24))
+
+for idx, date in enumerate(tqdm(date_list)):
+    tmp = data_reduced.loc[data_reduced["운행 일자"]==date, ["운행 일자", "시간대","이용자 유형 코드", "승차 인원", "하차 인원"]]
+    tmp = tmp.loc[tmp["이용자 유형 코드"]==3, ["운행 일자", "시간대", "승차 인원", "하차 인원"]]
+    tmp = tmp.groupby(["운행 일자", "시간대"]).sum().to_pandas().reset_index()
+    arr = np.zeros((24,))
+    for _, x in tmp.iterrows():
+        time = x["시간대"]
+        val = x["승차 인원"]+x["하차 인원"]
+        arr[time] = val
+    data_for_umap[idx, :] = arr
+</code>
+</pre>
+
+HBox(children=(FloatProgress(value=0.0, max=151.0), HTML(value='')))
+
+
+<pre>
+<code>
+scaled_data_for_umap = StandardScaler().fit_transform(data_for_umap)
+reducer = umap.UMAP(random_state=4)
+embedding = reducer.fit_transform(scaled_data_for_umap)
+clustering = DBSCAN(eps=0.7, min_samples=2).fit(embedding)
 </code>
 </pre>
 
 <pre>
 <code>
-
+/opt/miniconda3/envs/BigData/lib/python3.6/site-packages/numba/np/ufunc/parallel.py:355: NumbaWarning: The TBB threading layer requires TBB version 2019.5 or later i.e., TBB_INTERFACE_VERSION >= 11005. Found TBB_INTERFACE_VERSION = 10005. The TBB threading layer is disabled.
+  warnings.warn(problem)
 </code>
 </pre>
+
+<pre>
+<code>
+num_fig = max(clustering.labels_)+1
+plt.figure(figsize=(10, 8))
+plt.scatter(
+    embedding[:, 0],
+    embedding[:, 1],
+    c=clustering.labels_,
+    cmap=plt.cm.get_cmap('Dark2', num_fig))
+plt.gca().set_aspect('equal', 'datalim')
+plt.title('10대들의 시간에 따른 이용량의 특성', fontsize=24)
+_=plt.colorbar(ticks=range(num_fig), format='color: %d', label='color')
+</code>
+</pre>
+
+![](https://user-images.githubusercontent.com/38639197/105437874-3b594f00-5ca5-11eb-9e71-0a617603ff1d.png)
+
+<pre>
+<code>
+date_idx = pd.date_range(start='1/1/2019', end='5/31/2019')
+calmap_data = pd.Series(clustering.labels_, index=date_idx)
+f, ax = plt.subplots(1, 1, figsize = (14, 8))
+_ = calmap.yearplot(calmap_data, year=2019, ax=ax, cmap = "Dark2")
+_ = ax.set_title("일자별 구분된 라벨을 그린 그림")
+</code>
+</pre>
+
+![](https://user-images.githubusercontent.com/38639197/105437936-5d52d180-5ca5-11eb-8bda-f44d822ec5ff.png)
+
+4월 마지막주에 label 1이 많이 등장하는 것을 볼 수 있는데 이는 시험기간으로 인해 생긴 것으로 파악된다.
+
+각 클러스터별로 평균된 움직임은 다음과 같다.
+
+<pre>
+<code>
+f, axes = plt.subplots(1, num_fig, sharey=True, figsize=(25, 10))
+axes[0].set_ylabel("통행건수")
+for idx, ax in enumerate(axes):
+    data = np.sum(data_for_umap[clustering.labels_==idx, :], axis=0)
+    data = data/sum(clustering.labels_==idx)
+    ax.plot(data)
+    ax.grid()
+    ax.set_title(f"label: {idx}")
+    ax.set_xlabel("시간대")
+    
+f.tight_layout()
+</code>
+</pre>
+
+![](https://user-images.githubusercontent.com/38639197/105438004-807d8100-5ca5-11eb-91a9-6286000e8e47.png)
+
+우리는 등하교하는 라벨을 2와 3으로 결정하였다.
+
+해당하는 라벨을 받은 날짜에 대해서 시간대별로 어떤 연령대의 사람들이 얼마나 이용하는지 분석하였다.
+
+<pre>
+<code>
+mask = np.logical_or(clustering.labels_==2, clustering.labels_==3)
+normal_date = []
+for i in range(len(date_list)):
+    if mask[i]:
+        normal_date.append(date_list[i])
+</code>
+</pre>
+
+<pre>
+<code>
+data_by_user_type_on_20190308 = np.zeros((4, 24))
+for i in range(1, 4+1):
+    tmp = data_reduced.loc[data_reduced["이용자 유형 코드"]==i, ["운행 일자", "시간대", "승차 인원", "하차 인원"]]
+    tmp = tmp.loc[tmp["운행 일자"].isin(normal_date), ["시간대", "승차 인원", "하차 인원"]].groupby("시간대").sum().to_pandas().reset_index()
+    arr = np.zeros((24,))
+    
+    for _, x in tmp.iterrows():
+        time = x["시간대"]
+        val = x["승차 인원"] + x["하차 인원"]
+        arr[time] = val
+    data_by_user_type_on_20190308[i-1, :] = arr
+</code>
+</pre>
+
+<pre>
+<code>
+plot_accum_sum = np.add.accumulate(data_by_user_type_on_20190308, axis=0)
+ind = np.arange(24)    # the x locations for the groups
+width = 0.4       # the width of the bars: can also be len(x) sequence
+
+plt.figure(figsize=(10,8))
+for idx, x in enumerate(data_by_user_type_on_20190308):
+    if idx==0:
+        plt.bar(ind, x, width, label=code2user[idx+1])
+    else:
+        plt.bar(ind, x, width, bottom = plot_accum_sum[idx-1], label=code2user[idx+1])
+plt.xlabel("시간대")
+plt.ylabel("통행건수")
+plt.title("시간대에 따른 연령별 이동 현황")
+_ = plt.legend()
+</code>
+</pre>
+
+![](https://user-images.githubusercontent.com/38639197/105438081-ac990200-5ca5-11eb-900e-9fa2cf226ae8.png)
+
+이를 통해 학생들이 움직이는 시간에 많은 사람들이 움직이고, 다양성이 높아 감염에 더 취약해질 수 있음을 볼 수 있다.
+
+그러므로 우리는 학생의 교통이용 패턴이 다른 연령대의 집단과 시간적 동선이 많이 겹친다는 가설 1을 채택하였다.
+
+
+***
+
+## 분석 - 가설 2 검증
+### 10대 청소년의 감염 패턴 분석
+
+우리는 대한민국의 집단 감염 케이스에서 전체 확진자 중 10대가 차지하는 비율을 분석해 보았다.
+
+<pre>
+<code>
+covid = pd.read_csv("data/COVID_19/PatientInfo.csv")
+covid["confirmed_date"] = pd.to_datetime(covid["confirmed_date"])
+</code>
+</pre>
+
+<pre>
+<code>
+cases = covid["infection_case"].unique()
+
+arr = []
+arr2 = []
+i=0
+for idx, case in enumerate(cases):
+    if case == "contact with patient":
+        continue
+    tmp = covid.loc[covid["infection_case"]==case, ["patient_id", "age"]].groupby(["age"]).count()
+    tmp2 = 0
+    for idx, x in tmp.iterrows():
+        if idx=="10s":
+            tmp2 = x["patient_id"]
+    if np.sum(tmp["patient_id"].values)!=0:
+        arr.append(tmp2 / np.sum(tmp["patient_id"].values))
+        arr2.append(np.sum(tmp["patient_id"].values))
+    i+=1
+tmp = list(zip(arr, arr2))
+tmp = sorted(tmp, key= lambda x: x[1])
+arr = [x[0] for x in tmp]
+arr2 = [x[1] for x in tmp]
+fig, ax1 = plt.subplots()
+ax1.bar(x = range(len(arr)), height=arr, label="비율")
+ax2 = ax1.twinx()
+ax2.plot(range(len(arr)), arr2, color="red", label="감염자수")
+ax1.set_xlabel("감염케이스")
+ax1.set_ylabel("10대의 비율")
+ax2.set_ylabel("해당 케이스에서 감염자 수")
+ax1.legend()
+_ = ax2.legend()
+</code>
+</pre>
+
+![](https://user-images.githubusercontent.com/38639197/105438203-deaa6400-5ca5-11eb-9364-56069dd86814.png)
+
+확진자가 가장 많이 형성된 감염 케이스 중 10대의 비율은 최대 25%을 넘기지 못함을 알 수 있다.
+
+10대 감염자가 가장 많은 첫번째와 두번째 케이스는 "Changnyeong Coin Karaoke" 와 "Seongdong-gu APT" 케이스이다.
+
+### 최초 감염자의 나이대 분포 및 각 최초 감염자 별 2차 감염자 클러스터의 규모 분석
+
+대한민국에서 발생한 집단 감염 케이스의 최초 감염자 나이대의 분포를 분석해 보았고, 각 최초 감염자로 부터 형성된 2차 감염자 클러스터의 규모를 분석하였다.
+
+<pre>
+<code>
+c19_patientinfo_columns = [
+    "환자 ID", "환자 성별", "환자 나이", "환자 국가", "환자 지방", "환자 도시", 
+    "감염 경로", 
+    "환자를 감염시킨 사람의 ID", "사람들과의 접촉 수", 
+    "증상이 시작된 날짜", "확진 날짜", "퇴원 날짜", "사망한 날짜", "격리상태"
+]
+c19_patientinfo = pd.read_csv("data/COVID_19/PatientInfo.csv", sep=",", header=None, names=c19_patientinfo_columns)
+c19_patientinfo = c19_patientinfo[1:]
+c19_contact_id = list(c19_patientinfo["환자를 감염시킨 사람의 ID"].dropna())
+
+from collections import Counter
+import matplotlib.pyplot as plt
+import numpy as np
+import squarify
+
+counts = Counter(c19_contact_id).most_common()
+ids = [item[0] for item in counts]
+num = [item[1] for item in counts]
+nbars = len(counts)
+
+def age_from_id(id_str):
+    return c19_patientinfo[c19_patientinfo['환자 ID']==id_str]['환자 나이'].tolist()
+
+age_of_ids = list(map(age_from_id, ids))
+num_per_age = [0]*11
+
+for i, age_arr in enumerate(age_of_ids) :
+    if len(age_arr) == 1 and type(age_arr[0]) == str :        
+        num_per_age[int(age_arr[0][:-1])//10] += num[i]
+
+        
+plt.figure(figsize=(20,8))
+
+plt.subplot(121)
+colors=[
+    'tab:blue', 'red', 'royalblue', 'darkslateblue', 'lightseagreen',
+    'yellowgreen', 'olivedrab', 'turquoise',  'dodgerblue', 'aquamarine', 'lightblue'
+]       
+squarify.plot(sizes=num_per_age[:-1], label=[f'{x*10}s' for x in range(0,10)], alpha=0.6, color=colors)
+plt.title('나이대 별 최초 감염자 수', fontsize=20)
+
+
+agez = []
+numz = []
+clrz = []
+
+for i, age_arr in enumerate(age_of_ids) :
+    if len(age_arr) == 1 and type(age_arr[0]) == str :
+        clrz.append(colors[int(age_arr[0][:-1])//10])
+        agez.append(age_arr[0])
+        numz.append(num[i])
+
+plt.subplot(122)
+squarify.plot(sizes=numz, label=agez[:13], alpha=0.6, color=clrz)
+plt.title('최초 감염자 별 2차 감염자 수', fontsize=20)
+plt.show()
+</code>
+</pre>
+
+![](https://user-images.githubusercontent.com/38639197/105438274-ff72b980-5ca5-11eb-9e9c-bebd68bfb670.png)
+
+좌측 트리 맵에서 각 직사각형 셀은 나이대별 최초 전파자의 수를 의미한다.
+
+최초 전파자의 나이대는 20~80대의 연령층에 비해 10대의 나이인 케이스는 매우 적음을 알 수 있다.
+
+우측 트리 맵에서 각 직사각형 셀은 최초 감염자 한 명으로 인한 클러스터의 규모(2차 감염자의 수)를 의미한다.
+
+중년 및 장년의 나이대 최초 감염자의 경우 클러스터의 규모가 큰 것에 비해, 최초 감염자가 10대인 경우의 클러스터는 그 규모가 매우 적음을 알 수 있다.
+
+그러므로 우리는 청소년의 코로나 확진의 주 근원은 타인으로부터의 감염이고, 최초 감염자인 청소년은 타 연령대보다 클러스터의 규모가 작다는 가설 2를 채택하였다.
+
+***
+
+## 정책 제안 및 기대효과
+
+위의 데이터 분석 및 가설 검증을 통해서 우리는 다음과 같은 사실을 알 수 있었다.
+
+1. 2019년과 2020년의 버스 및 지하철 이용량을 분석한 결과, 코로나19 발생 이후부터 대부분의 지역에서 2020년의 버스 및 지하철 이용량이 감소하였다. 이에 따라서 지역별 이용량 회복추세를 살펴본 결과, 다른 변수가 없는 가정하에서 짧게는 27주부터 길게는 1년이 지나야 대중교통 이용량이 회복된다는 것을 알 수 있었다. 이러한 회복속도의 추세라면 지하철 및 버스 내에서도 코로나19 감염이 일어날 가능성이 있으므로, 이로부터 10대 학생을 보호하기 위해서 우리는 학생의 대중교통 이용 패턴과 특성을 파악해보았다. 해당 특성을 파악한 결과, 10대의 경우에는 오전 7시-오전 9시 사이, 오후 3시-오후 5시 사이에 대중교통을 자주 이용한다는 것을 알 수 있었다. 또한, 해당 시간에는 학생뿐만이 아니라 다른 시민들도 대중교통을 많이 이용하므로, 교통이용 패턴이 다른 연령대의 집단과 시간적 동선이 많이 겹친다는 것을 유추할 수 있었다.
+2. 10대의 경우 20~80대보다 최초 감염자의 수가 적다. 이를 통해 10대의 경우 타인으로부터의 감염이 가장 큰 확진 요인임을 알 수 있었다. 또한 통행 건수가 비교적 적은 중년 및 장년층보다 10~30대의 최초 감염자로부터 형성된 2차 감염자 클러스터의 규모가 작게 확인이 된다는 것은, 10~30대의 최초 감염자의 경우 동선 추적의 어려움이 있어 이른바 '깜깜이 감염'을 더 쉽게 형성할 수 있다는 것을 의미한다. 이를 통해 젊은 세대의 동선을 최대한 분리 및 관리하여 동선의 복잡성을 낮추는 것이 '깜깜이 감염'을 예방할 수 있는 좋은 솔루션이 될 수 있음을 유추할 수 있었다.
+
+이에 따라 우리는 코로나19 상황에서 버스와 지하철을 사람들이 많이 이용하지 않는 이유가 대중교통에 탑승하는 사람이 불분명하고, 이로 인해 다른 사람과 어떤 접촉이 일어날지 모르기 때문이라고 생각하였다. 학교로 등하교를 하는 학생의 경우 이러한 대중교통에 의존할 수밖에 없는데, 학생들이 등하교하는 시간에는 다른 시민들도 대중교통을 많이 이용하므로 학생과 모르는 사람과 접촉할 가능성이 커지게 된다. 그러므로, 우리는 10대 학생들이 버스 및 지하철에서 코로나19로부터 감염될 확률이 높다고 판단하여, 학생을 대상으로 한 카풀 형태의 셔틀버스 시스템을 제안하고자 한다. 해당 시스템은 셔틀버스 탑승 집단을 10대 학생으로 제한하고, 노선은 학생 및 학생이 다수 거주하는 지역으로 한정한다. 이러한 셔틀버스 시스템은 다음과 같은 기대효과가 있다.
+
+1. 해당 셔틀버스 시스템은 10대 학생이라는 특정한 그룹의 사람만 이용할 수 있어서 대중교통의 '모르는 사람과의 접촉' 문제를 해결하는 데 큰 도움을 준다. 따라서, 어떤 특정 집단에 코로나19가 발생하더라도, 기존의 대중교통과는 다르게 해당 집단을 분리하는데 용이하여 이에 따른 감염 위험성을 줄일 수 있다.
+2. 위와 같이 10대 학생이라는 특정 집단을 분리하게 되면, 해당 집단의 이동 경로 및 방문 경로를 단순화시킬 수 있다. 이를 통해서 각 집단의 복잡도를 낮출 수 있고, 해당 집단의 사용자가 어떤 경로로 이동했는지 쉽게 파악할 수 있다.
+
+## 라이센스
+Copyright 2020 포로나
+
+Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with the License. You may obtain a copy of the License at http://www.apache.org/licenses/LICENSE-2.0 Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the specific language governing permissions andlimitations under the License.
